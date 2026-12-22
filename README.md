@@ -24,5 +24,4 @@ Deploy the contents of `dist/fitts-law-test/browser`. No Node.js server or API i
 
 ## TODO
 
-- Replace `mobile-detect` with browser capability detection.
 - Replace D3 with native SVG APIs or `d3-selection`.

@@ -1,38 +1,49 @@
-<div class="work-area" [attr.id]="workAreaId">
-    <svg [attr.id]="svgAreaId"></svg>
-</div>
-
-<div class="overlay" *ngIf="screen() !== 'running'">
-
-    <div class="practice-run-modal" *ngIf="screen() === 'practice-intro'">
-        <h2>You must do a practice run first</h2>
-        <button class="btn-main primary" (click)="beginPractice()">Begin Practice</button>
+<div class="experiment" [style.width.px]="viewport().width" [style.height.px]="viewport().height"
+    [style.left.px]="viewport().left" [style.top.px]="viewport().top">
+    <div class="work-area">
+        <svg [attr.id]="svgAreaId"></svg>
     </div>
 
-    <div class="countdown-modal" *ngIf="screen() === 'countdown'">
-        <h2>Test begins in </h2>
-        <label class="count">{{countdownTick()}}</label>
-        <p>seconds</p>
-    </div>
+    <div class="overlay" *ngIf="screen() !== 'running'">
 
-    <ng-container *ngIf="screen() === 'run-complete'">
-        <div class="practice-run-modal">
-            <h2>Test is complete</h2>
-            <button class="btn-main primary" (click)="nextStepInTest()">Next</button>
+        <div class="practice-run-modal" *ngIf="screen() === 'practice-intro' || screen() === 'run-intro'">
+            <ng-container *ngIf="displayChanged(); else runReady">
+                <h2>Display calibration changed</h2>
+                <p>Restore the original display, orientation and zoom to continue, or return to setup to recalibrate and start a new session.</p>
+                <button class="btn-main" (click)="returnToSetup.emit()">Back to setup</button>
+            </ng-container>
+            <ng-template #runReady>
+                <h2 *ngIf="isPracticeRun">You must do a practice run first</h2>
+                <ng-container *ngIf="!isPracticeRun">
+                    <h2>Measured run</h2>
+                    <label class="count">{{currentTestCount}} / {{maxTests}}</label>
+                    <p>RUN</p>
+                </ng-container>
+                <p *ngIf="runInterrupted()" role="status">The display or viewport changed. Restart this run.</p>
+                <p *ngIf="!fitsViewport" role="status">The experiment needs more visible screen space. Enlarge the browser window to continue.</p>
+                <button class="btn-main primary" [disabled]="!fitsViewport" (click)="startRun()">{{isPracticeRun ? 'Begin Practice' : 'Start'}}</button>
+                <button *ngIf="!fitsViewport" class="btn-main" (click)="returnToSetup.emit()">Back to setup</button>
+            </ng-template>
         </div>
-    </ng-container>
 
-    <div class="practice-run-modal" *ngIf="screen() === 'run-intro'">
-        <h2>Lets start with actual runs</h2>
-        <label class="count">{{currentTestCount}} / {{maxTests}}</label>
-        <p>RUN</p>
-        <button class="btn-main primary" (click)="startTest()">Start</button>
-    </div>
-
-    <ng-container *ngIf="screen() === 'session-complete'">
-        <div class="practice-run-modal">
-            <h2>Thanks for taking the test !</h2>
-            <button class="btn-main primary" (click)="viewResults.emit()">View Summary</button>
+        <div class="countdown-modal" *ngIf="screen() === 'countdown'">
+            <h2>Test begins in </h2>
+            <label class="count">{{countdownTick()}}</label>
+            <p>seconds</p>
         </div>
-    </ng-container>
+
+        <ng-container *ngIf="screen() === 'run-complete'">
+            <div class="practice-run-modal">
+                <h2>Test is complete</h2>
+                <button class="btn-main primary" (click)="nextStepInTest()">Next</button>
+            </div>
+        </ng-container>
+
+        <ng-container *ngIf="screen() === 'session-complete'">
+            <div class="practice-run-modal">
+                <h2>Thanks for taking the test !</h2>
+                <button class="btn-main primary" (click)="viewResults.emit()">View Summary</button>
+            </div>
+        </ng-container>
+    </div>
 </div>

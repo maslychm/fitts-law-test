@@ -1,19 +1,34 @@
 <div class="home-page">
     <h1>Fitts Law Test</h1>
     <p>
-        This application for Fitts Law data collection was adapted for the UCF class on <strong>Interaction Techniques</strong> in Fall 2026.
-        It runs a pointing-device speed test adapted from Fitts's Law and ISO 9241-9. It was originally developed by
-        <a href="http://www.asitparida.com/" target="_blank">Asit Parida</a>,
-        updated by <a href="https://www.chaoranchen.com/" target="_blank">Chaoran Chen</a>, and adapted to the UCF class by <a href="https://mykola.io" target="_blank">Mykola Maslych</a>.
-        <br>
-        <br>
-        On the next page, enter the details of the device you are testing. Measuring the screen diagonal accurately is important.
-        <br>
-        <br>
-        Tap or click the blue circles as quickly and accurately as possible. If you miss, the circle turns red and waits for a correct selection. Do not resize the window or change device orientation during the test.
-        <br>
-        <br>
-        At the end, you can view your results and download the displayed run summaries as a CSV file. Results remain only in this browser tab and are not uploaded or saved by the application.
+        <strong>Purpose.</strong> This application for Fitts Law data collection was adapted for the UCF class on
+        <a href="https://www.cs.ucf.edu/courses/cap6938/IxT-Fall2026/" target="_blank" rel="noopener">Interaction
+            Techniques (Fall 2026)</a>.
+        It runs a pointing-device speed test adapted from Fitts's Law and
+        <a href="https://www.iso.org/standard/30030.html" target="_blank" rel="noopener">ISO 9241-9:2000</a>.
+    </p>
+    <p>
+        <strong>Credits.</strong> It was originally developed by
+        <a href="https://www.asitparida.com/" target="_blank" rel="noopener">Asit Parida</a>,
+        updated by <a href="https://www.chaoranchen.com/" target="_blank" rel="noopener">Chaoran Chen</a>,
+        and adapted to the UCF class by <a href="https://mykola.io" target="_blank" rel="noopener">Mykola Maslych</a>
+        (Source: <a href="https://github.com/maslychm/fitts-law-test" target="_blank"
+            rel="noopener">GitHub Repo</a>).
+    </p>
+    <p>
+        <strong>Setup.</strong>
+        On the next page, measure the displayed reference line with a ruler to calibrate the experiment and fill the
+        participant and equipment details.
+    </p>
+    <p>
+        <strong>Testing.</strong>
+        Tap or click the blue circles as quickly and accurately as possible. If you miss, the circle turns red and waits
+        for a correct selection. Do not resize the window or change device orientation during the test.
+    </p>
+    <p>
+        <strong>Results.</strong>
+        At the end, export your results as a summary CSV file. Results remain
+        only in this browser tab and are not uploaded or saved by the application.
     </p>
     <button class="btn-main primary" (click)="continue.emit()">Next</button>
 </div>

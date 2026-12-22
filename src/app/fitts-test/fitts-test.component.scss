@@ -3,6 +3,20 @@
     height: 100%;
     display: block;
 }
+.experiment {
+    position: fixed;
+    overflow: hidden;
+}
+.overlay {
+    position: absolute;
+    overflow-y: auto;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: min(30px, 5%);
+}
+.practice-run-modal, .countdown-modal {
+    margin: auto;
+}
 .work-area {
     display: flex;
     justify-content: center;
@@ -10,6 +24,10 @@
     width: 100%;
     height: 100%;
     padding: 0px;
+    touch-action: none;
+    svg {
+        flex: none;
+    }
 }
 .practice-run-modal {
     width: 100%;
@@ -21,7 +39,7 @@
     flex-direction: column;
     border-radius: 5px;
     box-shadow: 0px 0px 5px rgba(#000, 0.80);
-    min-height: 50vh;
+    min-height: 50%;
     h2 {
         text-align: center;
     }
@@ -40,7 +58,7 @@
     flex-direction: column;
     border-radius: 5px;
     box-shadow: 0px 0px 5px rgba(#000, 0.80);
-    min-height: 50vh;
+    min-height: 50%;
     h2,p {
         text-align: center;
     }

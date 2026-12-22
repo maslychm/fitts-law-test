@@ -12,7 +12,8 @@ export type WorkflowStage = 'home' | 'info' | 'test' | 'results';
     <app-fitts-test
       *ngIf="stage() === 'test'"
       [sessionType]="sessionType()"
-      (viewResults)="showResults()">
+      (viewResults)="showResults()"
+      (returnToSetup)="showInfo()">
     </app-fitts-test>
     <app-results *ngIf="stage() === 'results'"></app-results>
   `,

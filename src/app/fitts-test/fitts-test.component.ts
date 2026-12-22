@@ -2,7 +2,7 @@ import { AfterViewInit, Component, EventEmitter, HostListener, Input, OnDestroy,
 import * as d3 from 'd3';
 import { AppService } from '../app.service';
 import { SessionType } from '../session-type';
-declare var DocumentTouch: any;
+import { readDisplay, readViewport, sameDisplay } from '../screen-calibration';
 
 export class Coordinate {
     x = 0;
@@ -13,72 +13,32 @@ export class Coordinate {
     }
 }
 
-export class DataItem {
+export interface DataItem {
     direction: Direction;
     sourceIndex: number;
+    targetIndex: number;
     ticks: number;
     targetHit: boolean;
     angle: Clock;
     timestamp: string;
     run: string;
-    radius: number;
+    targetDiameter: number;
     distance: number;
+    phase: SessionType | 'practice';
 }
 
-export class DataAverage {
+type DataAverage = ReturnType<typeof summarizeMovements> & {
     run: string;
-    radius: number;
-    distance: number;
-    averageTicks: number;
-    averageVerticalTicks: number;
-    averageHorizontalTicks: number;
-    averageOtherTicks: number;
-    hits;
-    misses;
-    verticalHits;
-    verticalMisses;
-    horizontalHits;
-    horizontalMisses;
-    otherHits;
-    otherMisses;
-    hitPercentage;
-    missPercentage;
-    verticalHitPercentage;
-    verticalMissPercentage;
-    horizontalHitPercentage;
-    horizontalMissPercentage;
-    otherDirectionHitPercentage;
-    otherDirectionMissPercentage;
-}
-export class UserAverage {
-    averageTicks: number;
-    averageVerticalTicks: number;
-    averageHorizontalTicks: number;
-    averageOtherTicks: number;
-    hits;
-    misses;
-    verticalHits;
-    verticalMisses;
-    horizontalHits;
-    horizontalMisses;
-    otherHits;
-    otherMisses;
-    hitPercentage;
-    missPercentage;
-    verticalHitPercentage;
-    verticalMissPercentage;
-    horizontalHitPercentage;
-    horizontalMissPercentage;
-    otherDirectionHitPercentage;
-    otherDirectionMissPercentage;
-}
+    targetDiameter: number;
+    oppositeDistance: number;
+    otherDistance: number;
+};
 
 export enum Direction {
     Horizontal = 'Horizontal',
     Vertical = 'Vertical',
     Diagonal = 'Diagonal',
-    Other = 'Other',
-    None = '-'
+    Other = 'Other'
 }
 
 export enum Clock {
@@ -92,6 +52,50 @@ function mean(values: number[]): number {
         : Number.NaN;
 }
 
+function summarizeAttempts(data: DataItem[]) {
+    const hits = data.filter(item => item.targetHit);
+    const misses = data.length - hits.length;
+    return {
+        averageTicks: mean(hits.map(item => item.ticks)),
+        hits: hits.length,
+        misses,
+        hitPercentage: (hits.length / data.length) * 100,
+        missPercentage: (misses / data.length) * 100
+    };
+}
+
+function summarizeMovements(data: DataItem[]) {
+    const overall = summarizeAttempts(data);
+    const vertical = summarizeAttempts(data.filter(item => item.direction === Direction.Vertical));
+    const horizontal = summarizeAttempts(data.filter(item => item.direction === Direction.Horizontal));
+    const diagonal = summarizeAttempts(data.filter(item => item.direction === Direction.Diagonal));
+    const other = summarizeAttempts(data.filter(item => item.direction === Direction.Other));
+
+    return {
+        ...overall,
+        averageVerticalTicks: vertical.averageTicks,
+        averageHorizontalTicks: horizontal.averageTicks,
+        averageDiagonalTicks: diagonal.averageTicks,
+        averageOtherTicks: other.averageTicks,
+        verticalHits: vertical.hits,
+        verticalMisses: vertical.misses,
+        horizontalHits: horizontal.hits,
+        horizontalMisses: horizontal.misses,
+        diagonalHits: diagonal.hits,
+        diagonalMisses: diagonal.misses,
+        otherHits: other.hits,
+        otherMisses: other.misses,
+        verticalHitPercentage: vertical.hitPercentage,
+        verticalMissPercentage: vertical.missPercentage,
+        horizontalHitPercentage: horizontal.hitPercentage,
+        horizontalMissPercentage: horizontal.missPercentage,
+        diagonalHitPercentage: diagonal.hitPercentage,
+        diagonalMissPercentage: diagonal.missPercentage,
+        otherDirectionHitPercentage: other.hitPercentage,
+        otherDirectionMissPercentage: other.missPercentage
+    };
+}
+
 export type TestScreen =
     'practice-intro' |
     'countdown' |
@@ -100,11 +104,9 @@ export type TestScreen =
     'run-intro' |
     'session-complete';
 
-export class Config {
-    radiusCM;
-    distanceCM;
-    radiusPX;
-    distancePX;
+interface Config {
+    targetDiameterCM: number;
+    oppositeDistanceCM: number;
 }
 
 @Component({
@@ -116,16 +118,21 @@ export class Config {
 export class FittsTestComponent implements AfterViewInit, OnDestroy, OnInit {
     @Input() sessionType: SessionType = 'formal';
     @Output() viewResults = new EventEmitter<void>();
-    workAreaId = 'work-area' + Math.floor(Math.random() * 10e6);
+    @Output() returnToSetup = new EventEmitter<void>();
     svgAreaId = 'svg-work-area' + Math.floor(Math.random() * 10e6);
     currentRadius = 50;
-    // Keep antialiased circle edges inside the SVG viewport; all centers are offset equally so test geometry is unchanged.
-    readonly svgPadding = 1;
+    // Include physical padding around the targets so antialiased edges remain visible at any calibration scale.
+    private readonly svgPaddingCM = 0.05;
+    get svgPadding(): number {
+        return this.appService.getPixels(this.svgPaddingCM);
+    }
     baseRadius = null;
     svgElem;
     dim;
     pageCenter;
     fittCircles: Array<d3.Selection<any, any, any, any>> = [];
+    private targetCoordinates: Coordinate[] = [];
+    private previousTargetIndex: number | null = null;
     color = '#3498db';
     testInProgress = false;
     currentIndexActive = null;
@@ -133,159 +140,183 @@ export class FittsTestComponent implements AfterViewInit, OnDestroy, OnInit {
     clickCounter = 0;
     isPracticeRun = true;
     screen = signal<TestScreen>('practice-intro');
-    isMobile = false;
-    currentPerformanceTick = null;
-    currentDataSet: Array<DataItem | any> = [];
-    overallDataSet: Array<DataItem | any> = [];
-    overallAverages: Array<DataAverage | any> = [];
+    readonly viewport = signal(readViewport());
+    readonly displayChanged = signal(false);
+    readonly runInterrupted = signal(false);
+    requiredViewportSize = 0;
+    private displayQuery: MediaQueryList;
+    private readonly handleViewportChange = () => this.refreshViewport();
+    currentPerformanceTick: number | null = null;
+    currentDataSet: DataItem[] = [];
+    overallDataSet: DataItem[] = [];
+    overallAverages: DataAverage[] = [];
     currentTestCount = -1;
     maxTicks = 3;
     countdownTick = signal(this.maxTicks);
     countdownInterval: number | null = null;
-    usesTouchEvents = false;
     userInfo = null;
     maxTests = 0;
-    dimIndex = 0;
-    desktopConfigs = [
-        [0.25, 3.50], [0.25, 4.50], [0.25, 8.5], [0.25, 10.5],
-        [0.50, 4], [0.50, 5], [0.5, 9], [0.5, 11],
-        [0.75, 5.50], [0.75, 7.5], [0.75, 9.5], [0.75, 10.5],
-        [1, 8], [1, 9], [1, 10], [1, 12]
-    ];
-    phoneConfigs = [
-        [0.25, 2.50], [0.25, 3.50], [0.25, 4.00], [0.25, 4.50],
-        [0.33, 2.80], [0.33, 3.80], [0.33, 4.30], [0.33, 4.80],
-        [0.40, 2.80], [0.40, 3.80], [0.40, 4.30], [0.40, 4.80],
-        [0.50, 3.5], [0.50, 4], [0.50, 4.5], [0.50, 5]
-    ];
-    runConfigurations: Array<Config> = [];
-    defaultPraticeIndex = 7;
+    private readonly standardDiameters = [0.5, 0.8, 1.0, 1.5];
+    private readonly standardDistances = [4.2, 4.9, 7.0, 10.0];
+    private readonly compactDiameters = [0.5, 0.65, 0.8, 1.0];
+    private readonly compactDistances = [2.8, 3.5, 4.2, 4.9];
+    private readonly practiceConfig: Config = { targetDiameterCM: 0.9, oppositeDistanceCM: 4.5 };
+    private readonly demoConfig: Config = { targetDiameterCM: 0.8, oppositeDistanceCM: 4.2 };
+    runConfigurations: Config[] = [];
+    private conditionsLocked = false;
     constructor(private appService: AppService) { }
-    ngAfterViewInit() {
-        this.dim = this.getSquareDimension();
-        this.processCurrentRadius();
-        this.checkDimensions();
-    }
     ngOnInit() {
-        this.isMobile = this.appService.isMobile();
-        this.usesTouchEvents = this.checkTouchSupport();
-        if (this.isMobile) {
-            this.runConfigurations = this.phoneConfigs.map(x => {
-                return {
-                    radiusCM: x[0],
-                    distanceCM: x[1],
-                    radiusPX: this.appService.getPixels(x[0]),
-                    distancePX: this.appService.getPixels(x[1])
-                };
-            });
-        } else {
-            this.runConfigurations = this.desktopConfigs.map(x => {
-                return {
-                    radiusCM: x[0],
-                    distanceCM: x[1],
-                    radiusPX: this.appService.getPixels(x[0]),
-                    distancePX: this.appService.getPixels(x[1])
-                };
-            });
-        }
-        if (this.sessionType === 'demo') {
-            this.maxTests = 1;
-        } else {
-            this.maxTests = this.runConfigurations.length;
-        }
+        this.configureConditions();
         this.userInfo = this.appService.info;
+    }
+    private configureConditions() {
+        const { width, height } = this.viewport();
+        const standardSize = Math.max(...this.standardDiameters) + Math.max(...this.standardDistances) + 2 * this.svgPaddingCM;
+        const useStandard = Math.min(width, height) >= this.appService.getPixels(standardSize);
+        const diameters = useStandard ? this.standardDiameters : this.compactDiameters;
+        const distances = useStandard ? this.standardDistances : this.compactDistances;
+        this.runConfigurations = this.sessionType === 'demo' ? [this.demoConfig] :
+            diameters.flatMap(targetDiameterCM => distances.map(oppositeDistanceCM => ({ targetDiameterCM, oppositeDistanceCM })));
+        this.maxTests = this.runConfigurations.length;
+        const allConfigs = [this.practiceConfig, ...this.runConfigurations];
+        const requiredSizeCm = Math.max(...allConfigs.map(config => config.targetDiameterCM + config.oppositeDistanceCM)) + 2 * this.svgPaddingCM;
+        this.requiredViewportSize = this.appService.getPixels(requiredSizeCm);
+        this.appService.info.conditionSet = useStandard ? 'standard' : 'compact';
+        this.appService.info.viewportWidthCm = this.appService.getCms(width);
+        this.appService.info.viewportHeightCm = this.appService.getCms(height);
+    }
+    ngAfterViewInit() {
+        this.svgElem = document.getElementById(this.svgAreaId);
+        window.addEventListener('resize', this.handleViewportChange);
+        window.visualViewport?.addEventListener('resize', this.handleViewportChange);
+        window.visualViewport?.addEventListener('scroll', this.handleViewportChange);
+        screen.orientation?.addEventListener('change', this.handleViewportChange);
+        this.displayQuery = window.matchMedia(`(resolution: ${this.appService.calibration.display.pixelRatio}dppx)`);
+        this.displayQuery.addEventListener('change', this.handleViewportChange);
+        this.refreshViewport();
     }
     ngOnDestroy() {
         this.clearCountdown();
+        window.removeEventListener('resize', this.handleViewportChange);
+        window.visualViewport?.removeEventListener('resize', this.handleViewportChange);
+        window.visualViewport?.removeEventListener('scroll', this.handleViewportChange);
+        screen.orientation?.removeEventListener('change', this.handleViewportChange);
+        this.displayQuery?.removeEventListener('change', this.handleViewportChange);
     }
-    @HostListener('document:click', ['$event'])
-    onDocumentClick(event: MouseEvent) {
-        if (!this.usesTouchEvents) {
-            this.processPointerEvent(event);
+
+    get fitsViewport(): boolean {
+        const { width, height } = this.viewport();
+        return this.requiredViewportSize <= Math.min(width, height);
+    }
+
+    private refreshViewport() {
+        const previous = this.viewport();
+        const current = readViewport();
+        const changed = previous.width !== current.width || previous.height !== current.height ||
+            previous.left !== current.left || previous.top !== current.top;
+        if (changed) {
+            this.viewport.set(current);
+        }
+        this.displayChanged.set(!sameDisplay(this.appService.calibration.display, readDisplay()));
+        if (!this.conditionsLocked && !this.displayChanged()) {
+            this.configureConditions();
+        }
+        const stage = this.screen();
+        if ((changed || this.displayChanged() || !this.fitsViewport) && (stage === 'countdown' || stage === 'running')) {
+            this.interruptRun();
         }
     }
-    @HostListener('document:touchstart', ['$event'])
-    onDocumentTouchStart(event: TouchEvent) {
-        if (this.usesTouchEvents) {
-            this.processPointerEvent(event);
-        }
+
+    private interruptRun() {
+        this.clearCountdown();
+        this.testInProgress = false;
+        this.currentDataSet = [];
+        this.currentIndexActive = null;
+        this.currentPerformanceTick = null;
+        this.previousTargetIndex = null;
+        this.activateCircle(-1);
+        this.runInterrupted.set(true);
+        this.screen.set(this.isPracticeRun ? 'practice-intro' : 'run-intro');
     }
-    private processPointerEvent(event: Event) {
+    @HostListener('document:pointerdown', ['$event'])
+    onPointerDown(event: PointerEvent) {
+        if (!this.testInProgress || !event.isPrimary || event.button !== 0) {
+            return;
+        }
+        this.refreshViewport();
         if (!this.testInProgress) {
             return;
         }
-        const now = performance.now();
-        const dir = this.dir;
-        const lastCircleIndex = this.currentIndexActive;
-        let correctClick = false;
+        const now = event.timeStamp;
         const elem = event.target;
-        if (elem instanceof Element && elem.classList.contains('fitt-circle') && elem.classList.contains('active')) {
-            correctClick = true;
-            if (this.dir === 1 && (this.currentIndexActive + this.dir) > this.fittCircles.length - 1) {
-                this.dir = -1;
-                this.currentIndexActive += this.dir;
-            } else if (this.dir === -1 && (this.currentIndexActive + this.dir) < 0) {
-                this.dir = 1;
-                this.currentIndexActive += this.dir;
-            } else {
-                this.currentIndexActive += this.dir;
-            }
-            this.activateCircle(this.currentIndexActive);
-            this.clickCounter += 1;
-        } else {
+        const correctClick = elem instanceof Element &&
+            elem.classList.contains('fitt-circle') && elem.classList.contains('active');
+
+        // The first successful selection establishes the start of the first measured movement.
+        if (this.currentPerformanceTick !== null) {
+            this.processClick(correctClick, this.currentIndexActive, now, this.dir);
+        }
+        if (!correctClick) {
             this.highlightCurrentCircleAsIncorrect();
+            return;
         }
-        this.processClick(correctClick, lastCircleIndex, now, dir);
-        this.checkForTestSession();
-    }
-    checkTouchSupport() {
-        if (('ontouchstart' in window) || (window as any).DocumentTouch && document instanceof DocumentTouch) {
-            return true;
+
+        // Reuse the same event time for the end of one movement and the start of the next.
+        this.currentPerformanceTick = now;
+        this.previousTargetIndex = this.currentIndexActive;
+        this.clickCounter += 1;
+        if (this.clickCounter === 15) {
+            this.clearTest();
+            return;
         }
-        return false;
+
+        const nextIndex = this.currentIndexActive + this.dir;
+        if (nextIndex < 0 || nextIndex >= this.fittCircles.length) {
+            this.dir = -this.dir;
+        }
+        this.currentIndexActive += this.dir;
+        this.activateCircle(this.currentIndexActive);
     }
-    beginPractice() {
-        this.isPracticeRun = true;
+    startRun() {
+        this.refreshViewport();
+        const stage = this.screen();
+        if ((stage !== 'practice-intro' && stage !== 'run-intro') || this.displayChanged() || !this.fitsViewport) {
+            return;
+        }
+        if (!this.conditionsLocked) {
+            // Shuffle the conditions once, so a restarted run retains its assigned condition.
+            for (let i = this.runConfigurations.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [this.runConfigurations[i], this.runConfigurations[j]] = [this.runConfigurations[j], this.runConfigurations[i]];
+            }
+            this.conditionsLocked = true;
+        }
+        this.runInterrupted.set(false);
+        this.processCurrentRadius();
         this.screen.set('countdown');
         this.countdownTick.set(this.maxTicks);
-        this.pickRadius();
-        this.layoutCurrentCircles();
         this.startCountdown();
     }
     processCurrentRadius() {
         this.pickRadius();
-        this.svgElem = document.getElementById(this.svgAreaId);
-        const width = this.dim + (this.svgPadding * 2);
-        const height = this.dim + (this.svgPadding * 2);
-        d3.select(this.svgElem).attr('width', width);
-        d3.select(this.svgElem).attr('height', height);
+        const size = this.dim + (this.svgPadding * 2);
+        d3.select(this.svgElem).attr('width', size).attr('height', size);
         this.layoutCurrentCircles();
     }
     pickRadius() {
-        if (this.isPracticeRun) {
-            this.dimIndex = this.defaultPraticeIndex;
-        } else {
-            this.dimIndex = this.currentTestCount - 1;
-        }
-        const config = this.runConfigurations[this.dimIndex];
-        this.currentRadius = config.radiusPX;
-        this.dim = config.distancePX;
+        const config = this.isPracticeRun ? this.practiceConfig : this.runConfigurations[this.currentTestCount - 1];
+        this.currentRadius = this.appService.getPixels(config.targetDiameterCM / 2);
+        this.dim = this.appService.getPixels(config.targetDiameterCM + config.oppositeDistanceCM);
         this.baseRadius = (this.dim - (this.currentRadius * 2)) * 0.5;
-        const width = this.dim;
-        const height = this.dim;
-        this.pageCenter = new Coordinate(width / 2, height / 2);
-    }
-    startTest() {
-        this.isPracticeRun = false;
-        this.screen.set('countdown');
-        this.countdownTick.set(this.maxTicks);
-        this.processCurrentRadius();
-        this.checkDimensions();
-        this.startCountdown();
+        this.pageCenter = new Coordinate(this.dim / 2, this.dim / 2);
     }
     private startCountdown() {
         this.clearCountdown();
         this.countdownInterval = window.setInterval(() => {
+            this.refreshViewport();
+            if (this.screen() !== 'countdown') {
+                return;
+            }
             this.countdownTick.update(tick => tick - 1);
             if (this.countdownTick() <= 0) {
                 this.clearCountdown();
@@ -300,21 +331,11 @@ export class FittsTestComponent implements AfterViewInit, OnDestroy, OnInit {
             this.countdownInterval = null;
         }
     }
-    checkDimensions() {
-        let works = true;
-        if (!this.isMobile) {
-            works = this.dim < window.innerHeight;
-        } else {
-            works = this.dim < window.innerWidth;
-        }
-        return works;
-    }
     layoutCurrentCircles() {
         this.fittCircles.forEach(c => (c as d3.Selection<any, any, any, any>).remove());
         this.fittCircles = [];
-        d3.select('.fitt-circle').remove();
-        const circleCoordinates = this.getCurrentCircleCoordinates();
-        circleCoordinates.forEach((c, i) => {
+        this.targetCoordinates = this.getCurrentCircleCoordinates();
+        this.targetCoordinates.forEach((c, i) => {
             const circle = d3.select(this.svgElem)
                 .append('circle')
                 .attr('class', 'fitt-circle')
@@ -351,20 +372,22 @@ export class FittsTestComponent implements AfterViewInit, OnDestroy, OnInit {
     }
     setupClickTest() {
         this.currentDataSet = [];
-        if (this.currentIndexActive === null) {
-            this.testInProgress = true;
-            this.currentIndexActive = 0;
-            this.currentPerformanceTick = performance.now();
-        }
+        this.testInProgress = true;
+        this.clickCounter = 0;
+        this.currentIndexActive = 0;
+        this.dir = 1;
+        this.currentPerformanceTick = null;
+        this.previousTargetIndex = null;
         this.activateCircle(this.currentIndexActive);
-
     }
     clearTest() {
+        this.testInProgress = false;
         this.clickCounter = 0;
         this.currentIndexActive = -1;
         this.activateCircle(this.currentIndexActive);
         this.currentIndexActive = null;
         this.currentPerformanceTick = null;
+        this.previousTargetIndex = null;
         this.screen.set('run-complete');
         if (!this.isPracticeRun) {
             this.calculateCurrentAverage();
@@ -373,119 +396,17 @@ export class FittsTestComponent implements AfterViewInit, OnDestroy, OnInit {
         this.currentDataSet = [];
     }
     calculateCurrentAverage() {
-        const average = new DataAverage();
-        average.run = (this.currentDataSet as Array<DataItem>)[0].run;
-        const config = this.runConfigurations[this.dimIndex];
-        average.radius = config.radiusCM * 2;
-        average.distance = config.distanceCM - (2 * config.radiusCM);
-        const hitTicks = (this.currentDataSet as Array<DataItem>).filter(x => x.targetHit);
-        const missTicks = (this.currentDataSet as Array<DataItem>).filter(x => !x.targetHit);
-        const verticalHits = hitTicks.filter(t => t.direction === Direction.Vertical);
-        const verticalMisses = missTicks.filter(t => t.direction === Direction.Vertical);
-        const horizontalHits = hitTicks.filter(t => t.direction === Direction.Horizontal);
-        const horizontalMisses = missTicks.filter(t => t.direction === Direction.Horizontal);
-        const otherHits = hitTicks.filter(t => t.direction === Direction.Other);
-        const otherMisses = missTicks.filter(t => t.direction === Direction.Other);
-        average.averageTicks = mean(hitTicks.map(t => t.ticks));
-        average.averageVerticalTicks = mean(verticalHits.map(t => t.ticks));
-        average.averageHorizontalTicks = mean(horizontalHits.map(t => t.ticks));
-        average.averageOtherTicks = mean(otherHits.map(t => t.ticks));
-        average.hits = hitTicks.length;
-        average.misses = missTicks.length;
-        average.verticalHits = verticalHits.length;
-        average.verticalMisses = verticalMisses.length;
-        average.horizontalHits = horizontalHits.length;
-        average.horizontalMisses = horizontalMisses.length;
-        average.otherHits = otherHits.length;
-        average.otherMisses = otherMisses.length;
-        average.hitPercentage = (hitTicks.length / (hitTicks.length + missTicks.length)) * 100;
-        average.missPercentage = (missTicks.length / (hitTicks.length + missTicks.length)) * 100;
-        average.verticalHitPercentage = (verticalHits.length / (verticalHits.length + verticalMisses.length)) * 100;
-        average.verticalMissPercentage = (verticalMisses.length / (verticalHits.length + verticalMisses.length)) * 100;
-        average.horizontalHitPercentage = (horizontalHits.length / (horizontalHits.length + horizontalMisses.length)) * 100;
-        average.horizontalMissPercentage = (horizontalMisses.length / (horizontalHits.length + horizontalMisses.length)) * 100;
-        average.otherDirectionHitPercentage = (otherHits.length / (otherHits.length + otherMisses.length)) * 100;
-        average.otherDirectionMissPercentage = (otherMisses.length / (otherHits.length + otherMisses.length)) * 100;
-        const averageObj = {
-            run: average.run,
-            radius: average.radius,
-            distance: average.distance,
-            averageTicks: average.averageTicks,
-            averageVerticalTicks: average.averageVerticalTicks,
-            averageHorizontalTicks: average.averageHorizontalTicks,
-            averageOtherTicks: average.averageOtherTicks,
-            hits: average.hits,
-            misses: average.misses,
-            verticalHits: average.verticalHits,
-            verticalMisses: average.verticalMisses,
-            horizontalHits: average.horizontalHits,
-            horizontalMisses: average.horizontalMisses,
-            otherHits: average.otherHits,
-            otherMisses: average.otherMisses,
-            hitPercentage: average.hitPercentage,
-            missPercentage: average.missPercentage,
-            verticalHitPercentage: average.verticalHitPercentage,
-            verticalMissPercentage: average.verticalMissPercentage,
-            horizontalHitPercentage: average.horizontalHitPercentage,
-            horizontalMissPercentage: average.horizontalMissPercentage,
-            otherDirectionHitPercentage: average.otherDirectionHitPercentage,
-            otherDirectionMissPercentage: average.otherDirectionMissPercentage
-        };
-        this.overallAverages.push(averageObj);
+        const hits = this.currentDataSet.filter(item => item.targetHit);
+        this.overallAverages.push({
+            run: `RUN #${this.currentTestCount}`,
+            targetDiameter: this.appService.getCms(this.currentRadius * 2),
+            oppositeDistance: mean(hits.filter(item => item.direction !== Direction.Other).map(item => item.distance)),
+            otherDistance: mean(hits.filter(item => item.direction === Direction.Other).map(item => item.distance)),
+            ...summarizeMovements(this.currentDataSet)
+        });
     }
     calculateOverallUserAverage() {
-        const average = new UserAverage();
-        const hitTicks = (this.overallDataSet as Array<DataItem>).filter(x => x.targetHit);
-        const missTicks = (this.overallDataSet as Array<DataItem>).filter(x => !x.targetHit);
-        const verticalHits = hitTicks.filter(t => t.direction === Direction.Vertical);
-        const verticalMisses = missTicks.filter(t => t.direction === Direction.Vertical);
-        const horizontalHits = hitTicks.filter(t => t.direction === Direction.Horizontal);
-        const horizontalMisses = missTicks.filter(t => t.direction === Direction.Horizontal);
-        const otherHits = hitTicks.filter(t => t.direction === Direction.Other);
-        const otherMisses = missTicks.filter(t => t.direction === Direction.Other);
-        average.averageTicks = mean(hitTicks.map(t => t.ticks));
-        average.averageVerticalTicks = mean(verticalHits.map(t => t.ticks));
-        average.averageHorizontalTicks = mean(horizontalHits.map(t => t.ticks));
-        average.averageOtherTicks = mean(otherHits.map(t => t.ticks));
-        average.hits = hitTicks.length;
-        average.misses = missTicks.length;
-        average.verticalHits = verticalHits.length;
-        average.verticalMisses = verticalMisses.length;
-        average.horizontalHits = horizontalHits.length;
-        average.horizontalMisses = horizontalMisses.length;
-        average.otherHits = otherHits.length;
-        average.otherMisses = otherMisses.length;
-        average.hitPercentage = (hitTicks.length / (hitTicks.length + missTicks.length)) * 100;
-        average.missPercentage = (missTicks.length / (hitTicks.length + missTicks.length)) * 100;
-        average.verticalHitPercentage = (verticalHits.length / (verticalHits.length + verticalMisses.length)) * 100;
-        average.verticalMissPercentage = (verticalMisses.length / (verticalHits.length + verticalMisses.length)) * 100;
-        average.horizontalHitPercentage = (horizontalHits.length / (horizontalHits.length + horizontalMisses.length)) * 100;
-        average.horizontalMissPercentage = (horizontalMisses.length / (horizontalHits.length + horizontalMisses.length)) * 100;
-        average.otherDirectionHitPercentage = (otherHits.length / (otherHits.length + otherMisses.length)) * 100;
-        average.otherDirectionMissPercentage = (otherMisses.length / (otherHits.length + otherMisses.length)) * 100;
-        const averageObj = {
-            averageTicks: average.averageTicks,
-            averageVerticalTicks: average.averageVerticalTicks,
-            averageHorizontalTicks: average.averageHorizontalTicks,
-            averageOtherTicks: average.averageOtherTicks,
-            hits: average.hits,
-            misses: average.misses,
-            verticalHits: average.verticalHits,
-            verticalMisses: average.verticalMisses,
-            horizontalHits: average.horizontalHits,
-            horizontalMisses: average.horizontalMisses,
-            otherHits: average.otherHits,
-            otherMisses: average.otherMisses,
-            hitPercentage: average.hitPercentage,
-            missPercentage: average.missPercentage,
-            verticalHitPercentage: average.verticalHitPercentage,
-            verticalMissPercentage: average.verticalMissPercentage,
-            horizontalHitPercentage: average.horizontalHitPercentage,
-            horizontalMissPercentage: average.horizontalMissPercentage,
-            otherDirectionHitPercentage: average.otherDirectionHitPercentage,
-            otherDirectionMissPercentage: average.otherDirectionMissPercentage
-        };
-        return averageObj;
+        return summarizeMovements(this.overallDataSet);
     }
     nextStepInTest() {
         if (this.isPracticeRun) {
@@ -501,12 +422,6 @@ export class FittsTestComponent implements AfterViewInit, OnDestroy, OnInit {
             this.appService.runAverages = this.overallAverages;
             this.appService.userAverage = average;
             this.screen.set('session-complete');
-        }
-    }
-    checkForTestSession() {
-        if (this.clickCounter > 14) {
-            this.testInProgress = false;
-            this.clearTest();
         }
     }
     activateCircle(index) {
@@ -533,67 +448,44 @@ export class FittsTestComponent implements AfterViewInit, OnDestroy, OnInit {
                 .attr('fill', this.color);
         }
     }
-    processClick(isCorrectClick, lastCircleIndex, now, dir) {
+    processClick(isCorrectClick: boolean, targetIndex: number, now: number, dir: number) {
         const ticks = now - this.currentPerformanceTick;
-        let direction = Direction.None;
-        direction = this.getHitDirection(lastCircleIndex, dir);
+        const source = this.targetCoordinates[this.previousTargetIndex];
+        const target = this.targetCoordinates[targetIndex];
+        const dx = Math.abs(target.x - source.x);
+        const dy = Math.abs(target.y - source.y);
+        const distancePixels = Math.hypot(dx, dy);
+        const direction = this.getHitDirection(dx, dy);
         const dt = new Date();
-        let radius = 0, distance = 0;
-        const config = this.runConfigurations[this.dimIndex];
-        radius = config.radiusCM;
-        distance = config.distanceCM - (2 * radius);
-        const item: DataItem | any = Object.assign({}, this.userInfo, {
-            direction: direction,
-            sourceIndex: lastCircleIndex,
+        const item: DataItem = Object.assign({}, this.userInfo, {
+            direction,
+            sourceIndex: this.previousTargetIndex,
+            targetIndex,
             ticks: ticks,
             targetHit: isCorrectClick,
             angle: dir === 1 ? Clock.clockwise : Clock.antiClockwise,
             timestamp: `${dt.toDateString()} ${dt.getHours()}:${dt.getMinutes()}:${dt.getSeconds()}:${dt.getMilliseconds()}`,
             run: `RUN #${this.currentTestCount}`,
-            radius: radius * 2,
-            distance: distance,
+            targetDiameter: this.appService.getCms(this.currentRadius * 2),
+            distance: this.appService.getCms(distancePixels),
             phase: this.isPracticeRun ? 'practice' : this.sessionType
         });
         this.currentDataSet.push(item);
-        if (isCorrectClick) {
-            this.currentPerformanceTick = performance.now();
-        }
     }
-    getHitDirection(lastCircleIndex, dir) {
-        let direction = Direction.Other;
-        if (dir === 1) {
-            switch (lastCircleIndex) {
-                case 1: { direction = Direction.Vertical; break; }
-                case 2: { direction = Direction.Other; break; }
-                case 3: { direction = Direction.Diagonal; break; }
-                case 4: { direction = Direction.Other; break; }
-                case 5: { direction = Direction.Horizontal; break; }
-                case 6: { direction = Direction.Other; break; }
-                case 7: { direction = Direction.Diagonal; break; }
-            }
-        } else {
-            switch (lastCircleIndex) {
-                case 0: { direction = Direction.Vertical; break; }
-                case 1: { direction = Direction.Other; break; }
-                case 2: { direction = Direction.Diagonal; break; }
-                case 3: { direction = Direction.Other; break; }
-                case 4: { direction = Direction.Horizontal; break; }
-                case 5: { direction = Direction.Other; break; }
-                case 6: { direction = Direction.Diagonal; break; }
-            }
+    getHitDirection(dx: number, dy: number): Direction {
+        const tolerance = Math.hypot(dx, dy) * 1e-9;
+        if (dx <= tolerance) {
+            return Direction.Vertical;
         }
-        return direction;
+        if (dy <= tolerance) {
+            return Direction.Horizontal;
+        }
+        if (Math.abs(dx - dy) <= tolerance) {
+            return Direction.Diagonal;
+        }
+        return Direction.Other;
     }
 
-    getSquareDimension() {
-        let dim = 0;
-        if (window.innerHeight > window.innerWidth) {
-            dim = window.innerWidth - 0;
-        } else {
-            dim = window.innerHeight - 120;
-        }
-        return dim;
-    }
     toRadians(angle) {
         return angle * (Math.PI / 180);
     }

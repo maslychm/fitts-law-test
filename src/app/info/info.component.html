@@ -1,45 +1,68 @@
 <div class="info-page">
-    <h1>Please fill in the following details</h1>
-    <form #infoForm="ngForm" style="padding-bottom: 0;">
+    <h1>Experiment setup</h1>
+    <form (ngSubmit)="next()">
         <div class="form-group">
-            <label for="name">Your Name</label>
-            <input required type="text" name="name" [(ngModel)]="info.name" class="form-control" id="name" placeholder="Enter Name">
+            <label for="participantCategory">Participant category</label>
+            <select required class="form-control" [(ngModel)]="info.participantCategory" name="participantCategory" id="participantCategory">
+                <option value="" disabled>Select a category</option>
+                <option *ngFor="let option of participantCategories" [value]="option">{{option}}</option>
+            </select>
         </div>
         <div class="form-group">
             <label for="participantId">Participant ID</label>
             <input required type="text" name="participantId" [(ngModel)]="info.participantId" class="form-control" id="participantId"
-                placeholder="Enter Participant ID">
+                placeholder="e.g. P01" aria-describedby="participantIdHelp">
+            <small id="participantIdHelp" class="form-text text-muted">Use the same anonymous ID for this participant across all devices.</small>
         </div>
+
         <div class="form-group">
-            <label for="type">Participant Type</label>
-            <select required class="form-control" [(ngModel)]="info.type" name="type">
-                <option *ngFor="let option of participantTypes" [value]="option.text">{{option.text}}</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label for="device">Device</label>
-            <select required class="form-control" [(ngModel)]="info.device" name="device">
+            <label for="device">Pointing device</label>
+            <select required class="form-control" [(ngModel)]="info.device" name="device" id="device">
+                <option value="" disabled>Select a pointing device</option>
                 <option *ngFor="let option of deviceTypes" [value]="option">{{option}}</option>
             </select>
-            <small id="emailHelp" class="form-text text-muted"> (i.e. touchpad, mouse...):</small>
         </div>
-        <div class="form-group" >
-            <label for="deviceDetails">Device Details</label>
+        <div class="form-group">
+            <label for="deviceDetails">Device details</label>
             <input required type="text" name="deviceDetails" [(ngModel)]="info.deviceDetails" class="form-control" id="deviceDetails"
-                placeholder="Enter Details">
-            <small id="emailHelp" class="form-text text-muted">Add some more details for this device type like make, model, size etc.</small>
+                placeholder="e.g. Logitech MX Master 3, 800 DPI" aria-describedby="deviceDetailsHelp">
+            <small id="deviceDetailsHelp" class="form-text text-muted">Device make, model, size, etc.</small>
         </div>
         <div class="form-group">
-            <label for="experience">Level of Experience </label>
-            <select required class="form-control" [(ngModel)]="info.experience" name="experience">
-                <option *ngFor="let option of experienceTypes" [value]="option">{{option}}</option>
-            </select>
+            <label for="referenceLength">Reference line length (cm)</label>
+            <div class="calibration-reference" #calibrationReference [style.width.px]="referenceWidth()" aria-hidden="true"></div>
+            <input required type="number" min="0" step="any" name="referenceLength" [ngModel]="referenceLength()"
+                (ngModelChange)="measureReference($event)" class="form-control" id="referenceLength" aria-describedby="referenceLengthHelp"
+                placeholder="e.g. 5.2">
+            <small id="referenceLengthHelp" class="form-text text-muted">Measure the displayed line with a ruler, from the outside edge of one end mark to the other, at your current zoom.</small>
+            <small *ngIf="calibrationNotice()" class="form-text text-danger" role="status">{{calibrationNotice()}}</small>
         </div>
-        <div class="form-group">
-            <label for="deviceDiagonal">Screen Diagonal (in inches)</label>
-            <input required type="number" name="deviceDiagonal" [(ngModel)]="info.deviceDiagonal" class="form-control" id="deviceDiagonal">
+        <details class="additional-details">
+            <summary>Additional details (optional)</summary>
+            <div class="form-group">
+                <label for="deviceOrder">Device testing order</label>
+                <input type="number" min="1" step="1" name="deviceOrder" [(ngModel)]="info.deviceOrder" class="form-control"
+                    id="deviceOrder" aria-describedby="deviceOrderHelp">
+                <small id="deviceOrderHelp" class="form-text text-muted">Enter 1 for the first device this participant tests, 2 for the second, and so on.</small>
+            </div>
+            <div class="form-group">
+                <label for="experience">Level of experience</label>
+                <select class="form-control" [(ngModel)]="info.experience" name="experience" id="experience">
+                    <option value="">Not specified</option>
+                    <option *ngFor="let option of experienceTypes" [value]="option">{{option}}</option>
+                </select>
+            </div>
+        </details>
+
+        <div class="session-actions">
+            <div>
+                <button type="button" class="btn-main" [disabled]="!canStartDemo" (click)="demo()">Demo run</button>
+                <small class="form-text text-muted">1 measured run</small>
+            </div>
+            <div>
+                <button type="submit" class="btn-main primary" [disabled]="!canStartFormal">Formal run</button>
+                <small class="form-text text-muted">16 measured runs</small>
+            </div>
         </div>
     </form>
-    <button style="margin-top: 15px;" class="btn-main" [disabled]="!infoForm.valid" (click)="demo()">Demo Run</button>
-    <button style="margin-top: 15px;" class="btn-main" [disabled]="!infoForm.valid" (click)="next()">Formal Run</button>
 </div>
